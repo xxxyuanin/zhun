@@ -29,8 +29,9 @@
 - **实时事件推送与安全回退**
   - 本地服务通过管道实时推送新请求与状态变更，无后台轮询；每张卡片配备 90 秒进度条倒计时。
   - Zhun 退出、超时或点击「交回原端」时自动释放审批权，由原客户端继续原生弹窗，不阻塞工作流。
-- **纯本地安全设计**
-  - 完全离线、无遥测；通信仅经由用户私有 `0700` 目录中的 Unix socket（`~/Library/Application Support/Zhun/zhun.sock`）。
+- **纯本地安全设计 & 轻量更新提醒**
+  - 零遥测、无云同步；审批通信仅经由用户私有 `0700` 目录中的 Unix socket（`~/Library/Application Support/Zhun/zhun.sock`）。
+  - 内置轻量 GitHub Releases 新版本检测（每日最多检查一次，可在「设置」中一键关闭以保持 100% 离线，也支持随时手动点击「检查更新」）。
   - 审批历史仅驻留内存，退出即清。
   - 首次修改任意客户端配置文件前自动保留 `.zhun.bak` 原始备份，原子写入且拒绝覆盖符号链接。
 
@@ -42,7 +43,7 @@
 
 | 客户端 | 接入方式 | 适用范围与说明 |
 |---|---|---|
-| **Antigravity** | `~/.gemini/config/hooks.json`（或 `AGY_CONFIG_DIR`） | 全局 `PreToolUse` 钩子，支持三档拦截粒度：**轻量**（仅越沙箱/高危命令 + 提问）、**标准**（命令/提问/浏览器/MCP）、**严格**（含全部文件写入与修改）。接入或切换模式后请**新建 Antigravity 对话**生效。 |
+| **Antigravity** | `~/.gemini/config/hooks.json`（或 `AGY_CONFIG_DIR`） | 全局 `PreToolUse` 钩子，支持三档拦截粒度：**轻量**（仅越沙箱/高危命令 + 提问）、**标准**（命令/提问/浏览器/MCP）、**严格**（`*` 全量拦截除纯只读查看外的所有工具与文件变更）。接入或切换模式后请**新建 Antigravity 对话**生效。 |
 | **Claude Code** | `~/.claude/settings.json`（或 `CLAUDE_CONFIG_DIR`） | 全量 `PermissionRequest`（命令、文件、MCP、`AskUserQuestion` 框内点选回传、`ExitPlanMode` 方案确认、`permission_suggestions`）。 |
 | **Codex** | `~/.codex/hooks.json`（或 `CODEX_HOME`） | 本地 Codex 会话 `PermissionRequest`；接入后请到 Codex 设置 → Hooks 审阅信任。 |
 | **Cursor** | `~/.cursor/hooks.json`（或 `CURSOR_CONFIG_DIR`） | 全局 `beforeShellExecution` 与 `beforeMCPExecution` 钩子（支持 `allow`、`deny` 附言与 `ask` 交回原端）。 |

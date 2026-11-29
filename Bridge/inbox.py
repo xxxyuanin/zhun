@@ -40,8 +40,33 @@ HIGH_RISK_CMD_RE = re.compile(
 AGY_MODE_MATCHERS = {
     "sandbox_only": "run_command|ask_question",
     "standard": "run_command|ask_question|browser_.*|mcp_.*",
-    "strict": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|ask_question|browser_.*|mcp_.*",
+    "strict": "*",
 }
+
+AGY_READONLY_TOOLS = frozenset(
+    {
+        "read_file",
+        "view_file",
+        "view_file_outline",
+        "view_code_item",
+        "list_dir",
+        "find_by_name",
+        "grep_search",
+        "read_terminal",
+        "command_status",
+        "list_resources",
+        "read_resource",
+        "read_url_content",
+        "search_web",
+        "list_plugin_accounts",
+        "search_marketplace",
+        "manage_task",
+        "manage_subagents",
+        "send_message",
+        "task_boundary",
+        "notify_user",
+    }
+)
 
 SOURCES = {
     "antigravity": "Antigravity",
@@ -619,6 +644,11 @@ def _hook_antigravity(data, agy_mode="standard"):
         tool_input = raw_args
     else:
         tool_input = {"value": raw_args}
+
+    # In strict mode ("*" matcher), silently allow pure read-only inspection tools while intercepting all actions/edits.
+    if agy_mode == "strict" and tool_name.lower() in AGY_READONLY_TOOLS:
+        print(json.dumps({"decision": "allow"}, ensure_ascii=False))
+        return
 
     # In lightweight sandbox_only mode, auto-allow routine sandboxed commands that are not high-risk.
     if agy_mode == "sandbox_only" and tool_name == "run_command":

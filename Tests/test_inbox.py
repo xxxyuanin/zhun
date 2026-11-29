@@ -247,10 +247,19 @@ class AgentManagerTests(unittest.TestCase):
         data = json.loads(agy_cfg.read_text(encoding="utf-8"))
         self.assertIn("--agy-mode sandbox_only", data["zhun"]["PreToolUse"][0]["hooks"][0]["command"])
 
+        # Legacy Ack bridge script (if present) should be automatically refreshed to forward to Zhun
+        legacy_ack_bridge = self.home / "Library" / "Application Support" / "Ack" / "bridge" / "inbox.py"
+        legacy_ack_bridge.parent.mkdir(parents=True, exist_ok=True)
+        legacy_ack_bridge.write_text("# old Ack bridge pointing to ack.sock\n", encoding="utf-8")
+
         self._run_agents(agents.connect, "antigravity", inbox.HERE, mode="strict")
         statuses = {a["id"]: a for a in self._run_agents(agents.status_all, inbox.HERE)}
         self.assertEqual(statuses["antigravity"]["status"], "connected")
         self.assertEqual(statuses["antigravity"]["mode"], "strict")
+        data = json.loads(agy_cfg.read_text(encoding="utf-8"))
+        self.assertEqual(data["zhun"]["PreToolUse"][0]["matcher"], "*")
+        self.assertIn("--agy-mode strict", data["zhun"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.assertEqual(legacy_ack_bridge.read_bytes(), (inbox.HERE / "inbox.py").read_bytes())
 
         # Backup must remain the original untouched snapshot
         self.assertEqual(json.loads(backup.read_text(encoding="utf-8")), backup_data)
@@ -649,6 +658,41 @@ class RoundTrip(unittest.TestCase):
         cards = self.cards(1)
         self.assertEqual(self.api("/requests/" + cards["q-risky"]["id"] + "/deny", "POST", body={"reason": "太危险"})[0], 200)
         self.assertEqual(json.loads(fut_risky.result().stdout), {"decision": "deny", "reason": "太危险"})
+        self.cards(0)
+
+        # 4. Antigravity strict mode ("*") auto-allows pure read_file while intercepting non-readonly tools
+        ro_res = subprocess.run(
+            [sys.executable, "-B", str(inbox.HERE / "inbox.py"), "hook", "--agent", "antigravity", "--agy-mode", "strict"],
+            env=self.env,
+            input=json.dumps({
+                "hookEventName": "PreToolUse",
+                "conversationId": "q-strict-ro",
+                "toolCall": {"name": "read_file", "args": {"Path": "/tmp/a.txt"}},
+            }),
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        self.assertEqual(json.loads(ro_res.stdout), {"decision": "allow"})
+
+        fut_strict = self.pool.submit(
+            subprocess.run,
+            [sys.executable, "-B", str(inbox.HERE / "inbox.py"), "hook", "--agent", "antigravity", "--agy-mode", "strict"],
+            env=self.env,
+            input=json.dumps({
+                "hookEventName": "PreToolUse",
+                "conversationId": "q-strict-mut",
+                "toolCall": {"name": "apply_patch", "args": {"file_path": "main.swift"}},
+            }),
+            text=True,
+            capture_output=True,
+            timeout=8,
+        )
+        cards = self.cards(1)
+        self.assertEqual(cards["q-strict-mut"]["tool_name"], "apply_patch")
+        self.assertEqual(self.api("/requests/" + cards["q-strict-mut"]["id"] + "/allow", "POST")[0], 200)
+        self.assertEqual(json.loads(fut_strict.result().stdout), {"decision": "allow"})
         self.cards(0)
 
     def test_cursor_and_gemini_roundtrip(self):

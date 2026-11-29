@@ -23,7 +23,7 @@ ANTIGRAVITY_MODES = inbox.AGY_MODE_MATCHERS
 ANTIGRAVITY_MODE_LABELS = {
     "sandbox_only": "轻量（越沙箱/高危命令 + 提问）",
     "standard": "标准（命令/提问/浏览器/MCP）",
-    "strict": "严格（含全部文件写入与修改）",
+    "strict": "严格（全量非只读工具）",
 }
 ANTIGRAVITY_MATCHER = ANTIGRAVITY_MODES["standard"]
 
@@ -256,6 +256,14 @@ def sync_bridge(source_dir=None):
     data = src.read_bytes()
     if not dest.exists() or dest.read_bytes() != data:
         _atomic_write_bytes(dest, data)
+    # Also refresh legacy Ack bridge script if present so already-open sessions seamlessly forward to Zhun.
+    legacy_bridge = inbox.RUNTIME.parent / "Ack" / "bridge" / "inbox.py"
+    if legacy_bridge.exists() and not legacy_bridge.is_symlink():
+        try:
+            if legacy_bridge.read_bytes() != data:
+                _atomic_write_bytes(legacy_bridge, data)
+        except OSError:
+            pass
     return str(dest)
 
 

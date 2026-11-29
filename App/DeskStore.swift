@@ -29,6 +29,15 @@ final class DeskStore: ObservableObject {
     @Published var toast: ToastMessage? = nil
     @Published var now: Date = Date()
 
+    // Update checker (GitHub Releases)
+    @Published var availableUpdate: UpdateInfo? = nil
+    @Published var isCheckingUpdate: Bool = false
+    @Published var dismissedUpdateTag: String? = nil
+
+    var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.1"
+    }
+
     // Preferences
     @Published var autoShowOnRequest: Bool {
         didSet { UserDefaults.standard.set(autoShowOnRequest, forKey: "zhun.autoShow") }
@@ -43,6 +52,11 @@ final class DeskStore: ObservableObject {
         }
     }
     @Published var launchAtLogin: Bool = false
+    @Published var autoCheckUpdates: Bool {
+        didSet {
+            UserDefaults.standard.set(autoCheckUpdates, forKey: "zhun.autoCheckUpdates")
+        }
+    }
     @Published var language: AppLanguage {
         didSet {
             UserDefaults.standard.set(language.rawValue, forKey: "zhun.language")
@@ -128,12 +142,18 @@ final class DeskStore: ObservableObject {
             ?? (defaults.object(forKey: "ack.autoAllowReadonly") as? Bool) ?? false
         self.customDangerKeywordsText = defaults.string(forKey: "zhun.customDangerKeywords")
             ?? defaults.string(forKey: "ack.customDangerKeywords") ?? ""
+        self.autoCheckUpdates = defaults.object(forKey: "zhun.autoCheckUpdates") as? Bool ?? true
         refreshLoginItemStatus()
     }
 
     func start() {
         syncBridgeAndRefreshAgents()
         startService()
+        if autoCheckUpdates {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                self?.checkForUpdates(manual: false)
+            }
+        }
     }
 
     func startService() {
@@ -731,5 +751,100 @@ final class DeskStore: ObservableObject {
                 showToast(t("自启设置失败，请在系统设置 → 登录项中管理", "Manage Login Items in System Settings"), kind: .warning)
             }
         }
+    }
+
+    // MARK: - GitHub Releases Update Checker
+
+    var shouldShowUpdateBanner: Bool {
+        guard let update = availableUpdate else { return false }
+        return dismissedUpdateTag != update.tagName
+    }
+
+    func dismissUpdateBanner() {
+        dismissedUpdateTag = availableUpdate?.tagName
+    }
+
+    func openUpdateDownload() {
+        guard let update = availableUpdate else { return }
+        NSWorkspace.shared.open(update.releaseURL)
+    }
+
+    func checkForUpdates(manual: Bool) {
+        guard !isCheckingUpdate else { return }
+        let defaults = UserDefaults.standard
+        if !manual {
+            guard autoCheckUpdates else { return }
+            let lastCheck = defaults.double(forKey: "zhun.lastUpdateCheck")
+            if lastCheck > 0 && Date().timeIntervalSince1970 - lastCheck < 86400 {
+                return
+            }
+        }
+        guard let url = URL(string: "https://api.github.com/repos/xxxyuanin/zhun/releases/latest") else { return }
+
+        isCheckingUpdate = true
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Zhun/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isCheckingUpdate = false
+                if let error = error {
+                    if manual {
+                        self.showToast(
+                            self.t("检查更新失败：\(error.localizedDescription)", "Update check failed: \(error.localizedDescription)"),
+                            kind: .warning
+                        )
+                    }
+                    return
+                }
+                guard let http = response as? HTTPURLResponse,
+                      (200...299).contains(http.statusCode),
+                      let data = data,
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let tag = obj["tag_name"] as? String,
+                      let htmlStr = obj["html_url"] as? String,
+                      let releaseURL = URL(string: htmlStr) else {
+                    if manual {
+                        self.showToast(self.t("暂未获取到版本信息，请稍后再试", "Could not fetch release info"), kind: .warning)
+                    }
+                    return
+                }
+
+                defaults.set(Date().timeIntervalSince1970, forKey: "zhun.lastUpdateCheck")
+                let cleanVersion = tag.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+                var zipURL: URL? = nil
+                if let assets = obj["assets"] as? [[String: Any]] {
+                    for asset in assets {
+                        if let name = asset["name"] as? String,
+                           name.hasSuffix(".zip"),
+                           let dl = asset["browser_download_url"] as? String,
+                           let parsed = URL(string: dl) {
+                            zipURL = parsed
+                            break
+                        }
+                    }
+                }
+
+                if UpdateInfo.isNewer(tag, than: self.currentVersion) {
+                    self.availableUpdate = UpdateInfo(
+                        version: cleanVersion,
+                        tagName: tag,
+                        releaseURL: releaseURL,
+                        downloadURL: zipURL
+                    )
+                    if manual {
+                        self.dismissedUpdateTag = nil
+                        self.showToast(self.t("发现新版本 \(tag)", "New version \(tag) available"), kind: .info)
+                    }
+                } else {
+                    self.availableUpdate = nil
+                    if manual {
+                        self.showToast(self.t("当前已是最新版本 (v\(self.currentVersion))", "You're up to date (v\(self.currentVersion))"), kind: .success)
+                    }
+                }
+            }
+        }.resume()
     }
 }

@@ -925,6 +925,32 @@ struct ToastMessage: Equatable {
     let kind: Kind
 }
 
+struct UpdateInfo: Equatable {
+    let version: String
+    let tagName: String
+    let releaseURL: URL
+    let downloadURL: URL?
+
+    static func parseVersion(_ raw: String) -> [Int] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+        let core = trimmed.split(separator: "-", maxSplits: 1).first.map(String.init) ?? trimmed
+        return core.split(separator: ".").map { Int($0) ?? 0 }
+    }
+
+    static func isNewer(_ remote: String, than current: String) -> Bool {
+        let r = parseVersion(remote)
+        let c = parseVersion(current)
+        let count = max(r.count, c.count)
+        for i in 0..<count {
+            let rv = i < r.count ? r[i] : 0
+            let cv = i < c.count ? c[i] : 0
+            if rv != cv { return rv > cv }
+        }
+        return false
+    }
+}
+
 func agentTint(for source: String) -> Color {
     switch source {
     case "Antigravity": return Color(nsColor: .systemPurple)

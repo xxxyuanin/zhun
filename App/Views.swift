@@ -122,6 +122,38 @@ struct ZhunRootView: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
 
+                if let update = store.availableUpdate, store.shouldShowUpdateBanner {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.accentColor)
+                        Text(store.t("发现新版本 \(update.tagName)", "Update available: \(update.tagName)"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button(store.t("前往下载", "Download")) {
+                            store.openUpdateDownload()
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        Button {
+                            store.dismissUpdateBanner()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.t("暂不提示", "Dismiss"))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+                }
+
                 Divider().opacity(0.45)
 
                 Group {
@@ -255,7 +287,7 @@ struct ZhunRootView: View {
             tabButton(.queue, title: store.t("待批", "Queue"), badge: store.allCards.count, accentBadge: true)
             tabButton(.history, title: store.t("记录", "History"), badge: 0, accentBadge: false)
             tabButton(.agents, title: store.t("接入", "Agents"), badge: store.needsUpdateCount, accentBadge: false, warningDot: store.needsUpdateCount > 0)
-            tabButton(.settings, title: store.t("设置", "Settings"), badge: 0, accentBadge: false)
+            tabButton(.settings, title: store.t("设置", "Settings"), badge: 0, accentBadge: false, warningDot: store.availableUpdate != nil)
         }
         .padding(3)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -1558,7 +1590,7 @@ struct AgentsTabView: View {
     private func antigravityModeHint(_ mode: String) -> String {
         switch mode {
         case "sandbox_only": return store.t("轻量：仅拦截绕过沙箱/高危命令与提问，普通沙箱命令自动放行", "Light: Only bypass-sandbox/high-risk commands & questions")
-        case "strict": return store.t("严格：拦截命令、提问、浏览器、MCP 及所有文件写入/修改", "Strict: Commands, questions, browser, MCP & all file writes/edits")
+        case "strict": return store.t("严格：全量拦截命令、提问、文件修改、浏览器、MCP 及其他非只读工具", "Strict: Intercepts all non-read-only tools (commands, edits, questions, browser, MCP, etc.)")
         default: return store.t("标准：拦截命令、提问、浏览器与 MCP 工具（不打扰日常改文件）", "Standard: Commands, questions, browser & MCP (skips routine file edits)")
         }
     }
@@ -1711,6 +1743,15 @@ struct SettingsTabView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
+
+                    Divider().padding(.leading, 12).opacity(0.45)
+
+                    // GitHub Releases Update Checker
+                    toggleRow(
+                        store.t("自动检查新版本", "Auto-check for Updates"),
+                        subtitle: store.t("每日最多检查一次 GitHub Releases，关闭后完全离线", "Checks GitHub Releases at most once daily (off = 100% offline)"),
+                        isOn: $store.autoCheckUpdates
+                    )
                 }
                 .background(Color(nsColor: .controlBackgroundColor).opacity(0.55), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
@@ -1763,9 +1804,30 @@ struct SettingsTabView: View {
 
                 // Footer & Cleanup / Quit
                 HStack(spacing: 8) {
-                    Text(store.t("Zhun 0.2.0 · 仅本机通信", "Zhun 0.2.0 · Local Only"))
+                    Text(store.t("Zhun \(store.currentVersion) · 本机安全管道", "Zhun \(store.currentVersion) · Local IPC"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
+                    if let update = store.availableUpdate {
+                        Button(store.t("更新 \(update.tagName)", "Update \(update.tagName)")) {
+                            store.openUpdateDownload()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    } else {
+                        Button {
+                            store.checkForUpdates(manual: true)
+                        } label: {
+                            if store.isCheckingUpdate {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Text(store.t("检查更新", "Check Updates"))
+                                    .font(.system(size: 10.5))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .disabled(store.isCheckingUpdate)
+                    }
                     Spacer()
                     if !store.connectedAgentNames.isEmpty || store.needsUpdateCount > 0 {
                         Button(store.t("断开全部接入", "Disconnect All")) {

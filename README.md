@@ -26,7 +26,7 @@ Instead of hunting across terminal tabs, IDE windows, and desktop apps every tim
   - Event-driven pipe between the native SwiftUI app and local Unix socket daemon—zero idle polling.
   - Live 90-second countdown per card. If Zhun is closed, times out, or you hit **Pass (`⌥↩`)**, control returns cleanly to the agent's native prompt.
 - **Local-First & Private by Design**
-  - 100% offline. No telemetry, no cloud sync, no disk database.
+  - Zero telemetry, zero cloud sync, zero disk database. Optional GitHub Releases update check (at most once every 24 hours; toggle off in Settings for 100% air-gapped offline use).
   - IPC uses a `0700` user-private Unix socket (`~/Library/Application Support/Zhun/zhun.sock`).
   - Approval history lives only in memory and clears on quit.
   - Automatically creates a one-time `.zhun.bak` backup before Zhun ever edits an existing agent config file.
@@ -39,7 +39,7 @@ Open the **Agents (接入)** tab inside Zhun to inspect connection status and **
 
 | Agent | Config Path | Scope & Notes |
 |---|---|---|
-| **Antigravity** | `~/.gemini/config/hooks.json` (or `AGY_CONFIG_DIR`) | Global `PreToolUse` hook with 3 selectable modes: **Lightweight** (bypass-sandbox/high-risk commands + questions), **Standard** (commands/questions/browser/MCP), **Strict** (includes all file writes/edits). Start a new Antigravity conversation after connecting/updating. |
+| **Antigravity** | `~/.gemini/config/hooks.json` (or `AGY_CONFIG_DIR`) | Global `PreToolUse` hook with 3 selectable modes: **Lightweight** (bypass-sandbox/high-risk commands + questions), **Standard** (commands/questions/browser/MCP), **Strict** (`*` all non-read-only tools including file edits & custom tools). Start a new Antigravity conversation after connecting/updating. |
 | **Claude Code** | `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) | All `PermissionRequest` events (Bash, Edit, MCP, `AskUserQuestion` interactive answers, `ExitPlanMode` plan review, `permission_suggestions`). |
 | **Codex** | `~/.codex/hooks.json` (or `CODEX_HOME`) | Local Codex `PermissionRequest` hooks. Review and trust the hook in Codex Settings → Hooks after connecting. |
 | **Cursor** | `~/.cursor/hooks.json` (or `CURSOR_CONFIG_DIR`) | Global `beforeShellExecution` & `beforeMCPExecution` hooks (`allow`, `deny` with message, `ask` fallback). |
