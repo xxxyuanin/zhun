@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --border: rgba(0, 0, 0, 0.1);
+  --text: #14171a;
+  --muted: #646b73;
+  --code: #f1f3f5;
+  --accent: #0f766e;
+  --danger: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121417;
+    --card: #1c1f24;
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #f3f5f7;
+    --muted: #98a0aa;
+    --code: #14171b;
+    --accent: #14b8a6;
+    --danger: #f87171;
+  }
+}
+body { margin: 0; background: var(--bg); color: var(--text); }
+main { max-width: 720px; margin: 7vh auto; padding: 0 20px; }
+h1 { font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.02em; }
+.sub { font-weight: 400; color: var(--muted); font-size: 1.1rem; }
+#status { color: var(--muted); margin: 0 0 20px; font-size: 0.92rem; }
+article { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin: 14px 0; }
+.card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.badge { font-size: 0.78rem; font-weight: 600; color: var(--accent); }
+.ttl { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.meta { margin: 0 0 10px; font-size: 0.82rem; color: var(--muted); overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code); border-radius: 8px; padding: 12px; font-size: 0.84rem; margin: 0 0 12px; }
+.reason { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.86rem; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); margin-bottom: 12px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+button { font: inherit; font-size: 0.88rem; border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; background: transparent; color: var(--text); cursor: pointer; }
+button.allow { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.deny { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+button.pass { color: var(--muted); }
+button:disabled { opacity: 0.45; cursor: default; }

@@ -1,0 +1,35 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Build & Release artifacts
+dist/
+build/
+*.app/
+*.dmg
+*.zip
+*.sha256
+*.icns
+!Assets/AppIcon.icns
+*.iconset/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Swift / Xcode
+.build/
+.swiftpm/
+*.xcuserstate
+DerivedData/
+
+# Local agent / editor config
+.agents/
+.claude/
+.codex/
+.vscode/
+.idea/
