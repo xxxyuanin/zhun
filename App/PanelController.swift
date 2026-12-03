@@ -19,7 +19,13 @@ final class PanelController: NSObject, NSApplicationDelegate {
     private var isDetached = false
     private var openedAutomatically = false
     private var autoHideWorkItem: DispatchWorkItem?
+    private var lastAutoShowTime: Date = .distantPast
+    private var visibilityGeneration: Int = 0
+    private var lastExpandedHeight: CGFloat = 340
     private let panelWidth: CGFloat = 420
+    private let pillWidth: CGFloat = 400
+    private let pillHeight: CGFloat = 52
+    private let clickOutsideGraceInterval: TimeInterval = 0.6
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -102,7 +108,7 @@ final class PanelController: NSObject, NSApplicationDelegate {
 
     private func showContextMenu() {
         let menu = NSMenu()
-        let toggleTitle = panel.isVisible ? L10n.t("收起 Zhun", "Hide Zhun") : L10n.t("打开 Zhun", "Open Zhun")
+        let toggleTitle = (panel.isVisible && !store.isCompactPill) ? L10n.t("收起 Zhun", "Hide Zhun") : L10n.t("打开 Zhun", "Open Zhun")
         let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(menuToggle), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
@@ -122,6 +128,11 @@ final class PanelController: NSObject, NSApplicationDelegate {
         soundItem.target = self
         soundItem.state = store.playSound ? .on : .off
         menu.addItem(soundItem)
+
+        let pillItem = NSMenuItem(title: L10n.t("待批时折叠为悬浮条", "Collapse to Pill on Pending"), action: #selector(menuToggleCollapseToPill), keyEquivalent: "")
+        pillItem.target = self
+        pillItem.state = store.collapseToPillOnPending ? .on : .off
+        menu.addItem(pillItem)
 
         let pinItem = NSMenuItem(title: L10n.t("固定为悬浮窗", "Pin Floating Window"), action: #selector(menuTogglePin), keyEquivalent: "")
         pinItem.target = self
@@ -147,11 +158,16 @@ final class PanelController: NSObject, NSApplicationDelegate {
     @objc private func menuDemo() { store.addDemoCard(.operation) }
     @objc private func menuToggleAutoShow() { store.autoShowOnRequest.toggle() }
     @objc private func menuToggleSound() { store.playSound.toggle() }
+    @objc private func menuToggleCollapseToPill() { store.collapseToPillOnPending.toggle() }
     @objc private func menuTogglePin() { store.isPinned.toggle() }
     @objc private func menuOpenAgents() {
         store.activeTab = .agents
         store.refreshAgents()
-        showPanel(automatic: false)
+        if panel.isVisible && store.isCompactPill {
+            expandFromPill(switchToQueue: false)
+        } else {
+            showPanel(automatic: false)
+        }
     }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
@@ -177,7 +193,10 @@ final class PanelController: NSObject, NSApplicationDelegate {
             store: store,
             isDetached: { [weak self] in self?.isDetached ?? false },
             onClose: { [weak self] in self?.hidePanel() },
-            onDetachedByDrag: { [weak self] in self?.markDetached() },
+            onCollapseToPill: { [weak self] in self?.collapseToPill() },
+            onExpandFromPill: { [weak self] in self?.expandFromPill() },
+            onDetachedByDrag: { [weak self] in self?.markDetached(autoPin: true) },
+            onPillDetachedByDrag: { [weak self] in self?.markDetached(autoPin: false) },
             onReanchor: { [weak self] in self?.reanchorPanel() },
             onPreferredHeight: { [weak self] height in self?.updatePanelHeight(height) }
         )
@@ -198,12 +217,22 @@ final class PanelController: NSObject, NSApplicationDelegate {
         }
         store.onPinChanged = { [weak self] pinned in
             guard let self = self else { return }
-            if !pinned && self.isDetached {
+            if !pinned && self.isDetached && !self.store.isCompactPill {
                 self.reanchorPanel()
             }
         }
         store.onAllCardsHandled = { [weak self] in
             guard let self = self else { return }
+            if self.store.isCompactPill {
+                self.autoHideWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.store.allCards.isEmpty, self.store.isCompactPill else { return }
+                    self.hidePanel()
+                }
+                self.autoHideWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
+                return
+            }
             guard self.openedAutomatically && !self.store.isPinned && self.store.activeTab == .queue else { return }
             self.autoHideWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
@@ -222,30 +251,55 @@ final class PanelController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func anchoredFrame(for height: CGFloat) -> NSRect {
-        let clampedHeight = min(620, max(260, height))
+    private func anchoredFrame(width: CGFloat, height: CGFloat) -> NSRect {
         if let buttonWindow = statusItem.button?.window {
             let btnFrame = buttonWindow.frame
             let screen = buttonWindow.screen ?? NSScreen.main
             let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let desiredX = btnFrame.midX - panelWidth / 2
-            let x = min(max(visible.minX + 10, desiredX), visible.maxX - panelWidth - 10)
+            let desiredX = btnFrame.midX - width / 2
+            let x = min(max(visible.minX + 10, desiredX), visible.maxX - width - 10)
             let topY = min(btnFrame.minY - 6, visible.maxY - 6)
-            return NSRect(x: round(x), y: round(topY - clampedHeight), width: panelWidth, height: clampedHeight)
+            return NSRect(x: round(x), y: round(topY - height), width: width, height: height)
         }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         return NSRect(
-            x: round(visible.maxX - panelWidth - 12),
-            y: round(visible.maxY - 10 - clampedHeight),
-            width: panelWidth,
-            height: clampedHeight
+            x: round(visible.maxX - width - 12),
+            y: round(visible.maxY - 10 - height),
+            width: width,
+            height: height
         )
+    }
+
+    private func clampedFrame(_ rect: NSRect, on screen: NSScreen?) -> NSRect {
+        let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(visible.minX + 10, rect.origin.x), visible.maxX - rect.width - 10)
+        let y = min(max(visible.minY + 10, rect.origin.y), visible.maxY - rect.height - 6)
+        return NSRect(x: round(x), y: round(y), width: rect.width, height: rect.height)
     }
 
     func showPanel(automatic: Bool) {
         autoHideWorkItem?.cancel()
+        if automatic {
+            lastAutoShowTime = Date()
+            if panel.isVisible && store.isCompactPill {
+                store.pillPulseToken += 1
+                panel.orderFrontRegardless()
+                return
+            }
+        }
+
+        if panel.isVisible && store.isCompactPill {
+            expandFromPill(switchToQueue: true)
+            return
+        }
+
+        visibilityGeneration += 1
+        if store.isCompactPill {
+            store.isCompactPill = false
+        }
+
         let wasVisible = panel.isVisible
         if !wasVisible {
             openedAutomatically = automatic
@@ -253,17 +307,24 @@ final class PanelController: NSObject, NSApplicationDelegate {
             openedAutomatically = false
         }
 
+        let targetHeight = min(620, max(260, lastExpandedHeight))
+
         if wasVisible {
             if !isDetached {
-                let target = anchoredFrame(for: panel.frame.height)
-                if abs(panel.frame.origin.x - target.origin.x) > 1 || abs(panel.frame.origin.y - target.origin.y) > 1 {
-                    NSAnimationContext.runAnimationGroup { ctx in
+                let target = anchoredFrame(width: panelWidth, height: targetHeight)
+                if abs(panel.frame.origin.x - target.origin.x) > 1
+                    || abs(panel.frame.origin.y - target.origin.y) > 1
+                    || abs(panel.frame.width - target.width) > 1 {
+                    NSAnimationContext.runAnimationGroup({ ctx in
                         ctx.duration = 0.14
                         ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                         panel.animator().setFrame(target, display: true)
-                    }
+                    }, completionHandler: { [weak self] in
+                        self?.panel.invalidateShadow()
+                    })
                 }
             }
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
             if !automatic {
                 panel.makeKey()
@@ -272,7 +333,7 @@ final class PanelController: NSObject, NSApplicationDelegate {
         }
 
         if !isDetached {
-            let target = anchoredFrame(for: panel.frame.height)
+            let target = anchoredFrame(width: panelWidth, height: targetHeight)
             var start = target
             start.origin.y += 8
             panel.setFrame(start, display: false)
@@ -281,27 +342,118 @@ final class PanelController: NSObject, NSApplicationDelegate {
             if !automatic {
                 panel.makeKey()
             }
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.16
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().alphaValue = 1
                 panel.animator().setFrame(target, display: true)
-            }
+            }, completionHandler: { [weak self] in
+                self?.panel.invalidateShadow()
+            })
         } else {
+            if abs(panel.frame.width - panelWidth) > 1 || panel.frame.height < 260 {
+                let current = panel.frame
+                let raw = NSRect(
+                    x: round(current.midX - panelWidth / 2),
+                    y: round(current.maxY - targetHeight),
+                    width: panelWidth,
+                    height: targetHeight
+                )
+                panel.setFrame(clampedFrame(raw, on: panel.screen ?? NSScreen.main), display: false)
+            }
             panel.alphaValue = 0
             panel.orderFrontRegardless()
             if !automatic {
                 panel.makeKey()
             }
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.14
                 panel.animator().alphaValue = 1
-            }
+            }, completionHandler: { [weak self] in
+                self?.panel.invalidateShadow()
+            })
         }
+    }
+
+    func collapseToPill() {
+        guard panel.isVisible, !store.isCompactPill else { return }
+        visibilityGeneration += 1
+        autoHideWorkItem?.cancel()
+        store.isRecordingHotKey = false
+        store.isCompactPill = true
+
+        let target: NSRect
+        if isDetached {
+            let current = panel.frame
+            let raw = NSRect(
+                x: round(current.midX - pillWidth / 2),
+                y: round(current.maxY - pillHeight),
+                width: pillWidth,
+                height: pillHeight
+            )
+            target = clampedFrame(raw, on: panel.screen ?? NSScreen.main)
+        } else {
+            target = anchoredFrame(width: pillWidth, height: pillHeight)
+        }
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(target, display: true)
+        }, completionHandler: { [weak self] in
+            self?.panel.invalidateShadow()
+        })
+    }
+
+    func expandFromPill(switchToQueue: Bool = true) {
+        guard panel.isVisible else {
+            showPanel(automatic: false)
+            return
+        }
+        guard store.isCompactPill else {
+            panel.orderFrontRegardless()
+            panel.makeKey()
+            return
+        }
+        visibilityGeneration += 1
+        autoHideWorkItem?.cancel()
+        openedAutomatically = false
+        if switchToQueue && !store.allCards.isEmpty {
+            store.activeTab = .queue
+        }
+        store.isCompactPill = false
+
+        let targetHeight = min(620, max(260, lastExpandedHeight))
+        let target: NSRect
+        if isDetached {
+            let current = panel.frame
+            let raw = NSRect(
+                x: round(current.midX - panelWidth / 2),
+                y: round(current.maxY - targetHeight),
+                width: panelWidth,
+                height: targetHeight
+            )
+            target = clampedFrame(raw, on: panel.screen ?? NSScreen.main)
+        } else {
+            target = anchoredFrame(width: panelWidth, height: targetHeight)
+        }
+
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+        }, completionHandler: { [weak self] in
+            self?.panel.invalidateShadow()
+        })
     }
 
     func hidePanel() {
         guard panel.isVisible else { return }
+        visibilityGeneration += 1
+        let gen = visibilityGeneration
         store.isRecordingHotKey = false
         autoHideWorkItem?.cancel()
         openedAutomatically = false
@@ -310,40 +462,57 @@ final class PanelController: NSObject, NSApplicationDelegate {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            self?.panel.orderOut(nil)
-            self?.panel.alphaValue = 1
+            guard let self = self, self.visibilityGeneration == gen else { return }
+            self.panel.orderOut(nil)
+            self.panel.alphaValue = 1
+            if self.store.isCompactPill {
+                self.store.isCompactPill = false
+            }
+            if !self.store.isPinned {
+                self.isDetached = false
+            }
         })
     }
 
     func togglePanel() {
         if panel.isVisible {
-            hidePanel()
+            if store.isCompactPill {
+                expandFromPill(switchToQueue: true)
+            } else {
+                hidePanel()
+            }
         } else {
             showPanel(automatic: false)
         }
     }
 
-    private func markDetached() {
+    private func markDetached(autoPin: Bool = true) {
         if !isDetached {
             isDetached = true
-            if !store.isPinned {
-                store.isPinned = true
-            }
+        }
+        if autoPin && !store.isPinned {
+            store.isPinned = true
         }
     }
 
     private func reanchorPanel() {
         isDetached = false
-        let target = anchoredFrame(for: panel.frame.height)
-        NSAnimationContext.runAnimationGroup { ctx in
+        let width = store.isCompactPill ? pillWidth : panelWidth
+        let height = store.isCompactPill ? pillHeight : min(620, max(260, lastExpandedHeight))
+        let target = anchoredFrame(width: width, height: height)
+        NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.2
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(target, display: true)
-        }
+        }, completionHandler: { [weak self] in
+            self?.panel.invalidateShadow()
+        })
     }
 
     private func updatePanelHeight(_ preferredHeight: CGFloat) {
         let clamped = round(min(620, max(260, preferredHeight)))
+        lastExpandedHeight = clamped
+        guard !store.isCompactPill else { return }
         let current = panel.frame
         if abs(current.height - clamped) < 4 { return }
         var next = current
@@ -356,11 +525,13 @@ final class PanelController: NSObject, NSApplicationDelegate {
             }
         }
         if panel.isVisible {
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.14
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(next, display: true)
-            }
+            }, completionHandler: { [weak self] in
+                self?.panel.invalidateShadow()
+            })
         } else {
             panel.setFrame(next, display: false)
         }
@@ -371,10 +542,20 @@ final class PanelController: NSObject, NSApplicationDelegate {
     private func setupMonitors() {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self = self, self.panel.isVisible, !self.store.isPinned else { return }
+            if Date().timeIntervalSince(self.lastAutoShowTime) < self.clickOutsideGraceInterval {
+                return
+            }
             let loc = NSEvent.mouseLocation
             if self.panel.frame.contains(loc) { return }
             if let btnWindow = self.statusItem.button?.window, btnWindow.frame.contains(loc) { return }
-            self.hidePanel()
+
+            if !self.store.allCards.isEmpty && self.store.collapseToPillOnPending {
+                if !self.store.isCompactPill {
+                    self.collapseToPill()
+                }
+            } else {
+                self.hidePanel()
+            }
         }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

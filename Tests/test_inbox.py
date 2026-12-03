@@ -1,10 +1,12 @@
 import http.client
 import json
 import os
+import queue as std_queue
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -736,18 +738,37 @@ class NativeServicePushTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             text=True,
         )
+        self.messages = std_queue.Queue()
+        self._reader = threading.Thread(target=self._drain_stdout, daemon=True)
+        self._reader.start()
         self.addCleanup(self.stop_proc)
+
+    def _drain_stdout(self):
+        if not self.proc.stdout:
+            return
+        for raw in self.proc.stdout:
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                self.messages.put(json.loads(text))
+            except ValueError:
+                pass
+
+    def next_msg(self, timeout=5.0):
+        return self.messages.get(timeout=timeout)
 
     def stop_proc(self):
         if self.proc.stdin and not self.proc.stdin.closed:
             self.proc.stdin.close()
         self.proc.terminate()
         self.proc.wait(5)
+        self._reader.join(2)
         if self.proc.stdout:
             self.proc.stdout.close()
 
     def test_event_driven_push_and_decide(self):
-        ready = json.loads(self.proc.stdout.readline())
+        ready = self.next_msg()
         self.assertEqual(ready["type"], "ready")
         self.assertEqual(ready["cards"], [])
 
@@ -763,7 +784,7 @@ class NativeServicePushTests(unittest.TestCase):
             text=True,
             timeout=8,
         )
-        pushed = json.loads(self.proc.stdout.readline())
+        pushed = self.next_msg()
         self.assertEqual(pushed["type"], "state")
         self.assertEqual(len(pushed["cards"]), 1)
         cid = pushed["cards"][0]["id"]
@@ -774,7 +795,7 @@ class NativeServicePushTests(unittest.TestCase):
         # Drain until we see result message
         seen_result = None
         for _ in range(5):
-            msg = json.loads(self.proc.stdout.readline())
+            msg = self.next_msg()
             if msg.get("type") == "result":
                 seen_result = msg
                 break
@@ -806,7 +827,7 @@ class NativeServicePushTests(unittest.TestCase):
         # Drain state push and confirm auto_allow was logged in memory history
         saw_auto = False
         for _ in range(5):
-            msg = json.loads(self.proc.stdout.readline())
+            msg = self.next_msg()
             if any(h.get("outcome") == "auto_allow" for h in msg.get("history", [])):
                 saw_auto = True
                 break

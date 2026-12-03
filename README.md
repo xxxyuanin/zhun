@@ -14,6 +14,7 @@ Instead of hunting across terminal tabs, IDE windows, and desktop apps every tim
 
 - **Native macOS Menu Bar UX**
   - Click the calligraphic 「准」 menu bar icon (or press `⌃⌥Z`, customizable or disableable in Settings) to open a frosted-glass popover anchored right beneath the icon.
+  - **Pending Floating Pill**: Clicking outside while approvals are waiting folds the popover into a slim floating pill (with quick Allow, countdown, and click-to-expand) instead of vanishing into the menu bar, plus a 600ms click-outside grace window on auto-open.
   - Drag the header bar or click the pin icon to detach Zhun into a floating always-on-top window; click again to snap it back.
   - Instant bilingual UI (**Auto / 中文 / English**) switchable in Settings with zero restart.
   - Full keyboard workflow when focused: `⌘↩` Allow once · `⇧⌘↩` Always allow / accept suggestion · `⌘⌫` Deny · `⌥↩` Pass back to native client · `↑`/`↓` Switch cards · `⌘1`–`⌘4` Switch tabs · `Esc` Dismiss.

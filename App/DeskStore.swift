@@ -28,6 +28,8 @@ final class DeskStore: ObservableObject {
     @Published var serviceError: String? = nil
     @Published var toast: ToastMessage? = nil
     @Published var now: Date = Date()
+    @Published var isCompactPill: Bool = false
+    @Published var pillPulseToken: Int = 0
 
     // Update checker (GitHub Releases)
     @Published var availableUpdate: UpdateInfo? = nil
@@ -35,7 +37,7 @@ final class DeskStore: ObservableObject {
     @Published var dismissedUpdateTag: String? = nil
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
     }
 
     // Preferences
@@ -49,6 +51,11 @@ final class DeskStore: ObservableObject {
         didSet {
             UserDefaults.standard.set(isPinned, forKey: "zhun.isPinned")
             onPinChanged?(isPinned)
+        }
+    }
+    @Published var collapseToPillOnPending: Bool {
+        didSet {
+            UserDefaults.standard.set(collapseToPillOnPending, forKey: "zhun.collapseToPillOnPending")
         }
     }
     @Published var launchAtLogin: Bool = false
@@ -133,6 +140,7 @@ final class DeskStore: ObservableObject {
             ?? (defaults.object(forKey: "ack.playSound") as? Bool) ?? true
         self.isPinned = (defaults.object(forKey: "zhun.isPinned") as? Bool)
             ?? (defaults.object(forKey: "ack.isPinned") as? Bool) ?? false
+        self.collapseToPillOnPending = (defaults.object(forKey: "zhun.collapseToPillOnPending") as? Bool) ?? true
         let savedLang = (defaults.string(forKey: "zhun.language") ?? defaults.string(forKey: "ack.language"))
             .flatMap(AppLanguage.init(rawValue:)) ?? .system
         self.language = savedLang
@@ -566,12 +574,16 @@ final class DeskStore: ObservableObject {
                 // Expire local demo cards smoothly
                 let expired = self.demoCards.filter { $0.expiresAt <= self.now }
                 if !expired.isEmpty {
+                    let wasNonEmpty = !self.allCards.isEmpty
                     for card in expired {
                         self.demoHistory.insert(HistoryEntry(demo: card, outcome: "expired"), at: 0)
                     }
                     self.demoCards.removeAll { $0.expiresAt <= self.now }
                     self.syncSelection()
                     self.onBadgeChanged?()
+                    if wasNonEmpty && self.allCards.isEmpty {
+                        self.onAllCardsHandled?()
+                    }
                 }
                 if self.allCards.isEmpty {
                     self.tickTimer?.invalidate()
@@ -607,14 +619,28 @@ final class DeskStore: ObservableObject {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             task.arguments = ["-I", "-B", script.path] + arguments + ["--source", resourceDir]
+            task.standardInput = FileHandle.nullDevice
             let out = Pipe()
             let err = Pipe()
             task.standardOutput = out
             task.standardError = err
             do {
                 try task.run()
+                var data = Data()
+                var errData = Data()
+                let ioGroup = DispatchGroup()
+                ioGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    data = out.fileHandleForReading.readDataToEndOfFile()
+                    ioGroup.leave()
+                }
+                ioGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    errData = err.fileHandleForReading.readDataToEndOfFile()
+                    ioGroup.leave()
+                }
+                ioGroup.wait()
                 task.waitUntilExit()
-                let data = out.fileHandleForReading.readDataToEndOfFile()
                 if let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                     DispatchQueue.main.async {
                         if parsed["ok"] as? Bool == true {
@@ -624,7 +650,7 @@ final class DeskStore: ObservableObject {
                         }
                     }
                 } else {
-                    let errStr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    let errStr = String(decoding: errData, as: UTF8.self)
                     DispatchQueue.main.async {
                         completion(nil, errStr.isEmpty ? "返回格式异常" : errStr.trimmingCharacters(in: .whitespacesAndNewlines))
                     }

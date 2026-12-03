@@ -23,9 +23,14 @@ struct VisualEffectSurface: NSViewRepresentable {
 
 final class DragHandleNSView: NSView {
     var onDetached: (() -> Void)?
+    var onTap: (() -> Void)?
     private var initialMouse: NSPoint = .zero
     private var initialOrigin: NSPoint = .zero
     private var didMove = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
 
     override func mouseDown(with event: NSEvent) {
         initialMouse = NSEvent.mouseLocation
@@ -46,19 +51,28 @@ final class DragHandleNSView: NSView {
             window.setFrameOrigin(NSPoint(x: initialOrigin.x + dx, y: initialOrigin.y + dy))
         }
     }
+
+    override func mouseUp(with event: NSEvent) {
+        if !didMove {
+            onTap?()
+        }
+    }
 }
 
 struct HeaderDragSurface: NSViewRepresentable {
     var onDetached: () -> Void
+    var onTap: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> DragHandleNSView {
         let view = DragHandleNSView()
         view.onDetached = onDetached
+        view.onTap = onTap
         return view
     }
 
     func updateNSView(_ nsView: DragHandleNSView, context: Context) {
         nsView.onDetached = onDetached
+        nsView.onTap = onTap
     }
 }
 
@@ -79,7 +93,10 @@ struct ZhunRootView: View {
     @ObservedObject var store: DeskStore
     var isDetached: () -> Bool
     var onClose: () -> Void
+    var onCollapseToPill: () -> Void
+    var onExpandFromPill: () -> Void
     var onDetachedByDrag: () -> Void
+    var onPillDetachedByDrag: () -> Void
     var onReanchor: () -> Void
     var onPreferredHeight: (CGFloat) -> Void
 
@@ -108,11 +125,32 @@ struct ZhunRootView: View {
         case .agents:
             return 565
         case .settings:
-            return 560
+            return 580
         }
     }
 
     var body: some View {
+        Group {
+            if store.isCompactPill {
+                CompactPillView(
+                    store: store,
+                    onExpand: onExpandFromPill,
+                    onClose: onClose,
+                    onDragDetached: onPillDetachedByDrag
+                )
+            } else {
+                expandedBody
+            }
+        }
+        .onAppear {
+            onPreferredHeight(desiredHeight)
+        }
+        .onValueChange(of: desiredHeight) { newHeight in
+            onPreferredHeight(newHeight)
+        }
+    }
+
+    private var expandedBody: some View {
         ZStack(alignment: .bottom) {
             VisualEffectSurface(material: .hudWindow, blendingMode: .behindWindow)
 
@@ -186,12 +224,6 @@ struct ZhunRootView: View {
                     lineWidth: 1
                 )
         )
-        .onAppear {
-            onPreferredHeight(desiredHeight)
-        }
-        .onValueChange(of: desiredHeight) { newHeight in
-            onPreferredHeight(newHeight)
-        }
     }
 
     private var headerBar: some View {
@@ -248,6 +280,18 @@ struct ZhunRootView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .help(store.t("吸附回菜单栏下方", "Snap back to menu bar"))
+                }
+
+                if !store.allCards.isEmpty {
+                    Button(action: onCollapseToPill) {
+                        Image(systemName: "rectangle.compress.vertical")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("折叠为迷你悬浮条", "Collapse to mini floating pill"))
                 }
 
                 Button(action: { store.isPinned.toggle() }) {
@@ -339,6 +383,209 @@ struct ZhunRootView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Compact Floating Pill
+
+struct CompactPillView: View {
+    @ObservedObject var store: DeskStore
+    var onExpand: () -> Void
+    var onClose: () -> Void
+    var onDragDetached: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isPulsing = false
+
+    private var card: ApprovalCard? {
+        store.activeCard()
+    }
+
+    private func activeRisk(for card: ApprovalCard) -> RiskAssessment {
+        card.effectiveRisk(customKeywords: store.customDangerKeywords)
+    }
+
+    var body: some View {
+        let currentCard = card
+        let risk = currentCard.map(activeRisk(for:))
+        let isHighRisk = risk?.level == .high
+        let remaining = currentCard?.remainingSeconds(at: store.now) ?? 0
+        let progress = currentCard?.progress(at: store.now) ?? 0
+        let timerColor: Color = remaining <= 10 ? .red : (remaining <= 25 ? .orange : .secondary)
+
+        ZStack(alignment: .bottom) {
+            VisualEffectSurface(material: .hudWindow, blendingMode: .behindWindow)
+
+            if let card = currentCard {
+                let badgeColor: Color = isHighRisk
+                    ? .red
+                    : (risk?.level == .caution ? .orange : agentTint(for: card.source))
+                let canQuickAllow = !isHighRisk
+                    && card.parsed.kind != .question
+                    && card.parsed.kind != .plan
+
+                HStack(spacing: 8) {
+                    // Clickable + draggable summary area
+                    HStack(spacing: 8) {
+                        Text("\(store.allCards.count)")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 21, minHeight: 21)
+                            .padding(.horizontal, store.allCards.count > 9 ? 5 : 0)
+                            .background(badgeColor, in: Capsule())
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 4) {
+                                Text(card.source)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(agentTint(for: card.source))
+                                    .lineLimit(1)
+                                Text("·")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                                Text(card.parsed.localizedHeadline)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if isHighRisk {
+                                    Text(store.t("高危", "Risk"))
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .padding(.horizontal, 4.5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.red.opacity(0.18), in: Capsule())
+                                        .foregroundStyle(.red)
+                                }
+                            }
+
+                            Text(card.compactPreview)
+                                .font(.system(
+                                    size: 10.5,
+                                    design: (card.parsed.kind == .bash || card.parsed.kind == .file) ? .monospaced : .default
+                                ))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text("\(remaining)s")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(timerColor)
+                    }
+                    .contentShape(Rectangle())
+                    .background(HeaderDragSurface(onDetached: onDragDetached, onTap: onExpand))
+                    .help(store.t("点击展开审批看板，拖动可移动位置", "Click to expand approval panel, drag to move"))
+
+                    // Quick primary action
+                    if canQuickAllow {
+                        Button {
+                            store.decide(card, action: "allow")
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(store.t("允许", "Allow"))
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemGreen))
+                        .controlSize(.small)
+                        .help(store.t("直接允许本次操作", "Allow this request directly"))
+                    } else {
+                        Button {
+                            onExpand()
+                        } label: {
+                            Text(
+                                isHighRisk
+                                    ? store.t("查看", "Review")
+                                    : (card.parsed.kind == .question ? store.t("回答", "Answer") : store.t("查看", "Review"))
+                            )
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(isHighRisk ? .red : Color.accentColor)
+                        .controlSize(.small)
+                        .help(store.t("展开查看详情并决定", "Expand to review details"))
+                    }
+
+                    // Expand chevron
+                    Button(action: onExpand) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 22, height: 22)
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("展开审批看板", "Expand panel"))
+
+                    // Hide to menu bar
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(.tertiary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("收起至菜单栏", "Hide to menu bar"))
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Subtle bottom countdown progress bar
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.primary.opacity(0.06))
+                        Rectangle()
+                            .fill(remaining <= 10 ? Color.red : (remaining <= 25 ? Color.orange : agentTint(for: card.source)))
+                            .frame(width: max(0, geo.size.width * progress))
+                            .animation(.linear(duration: 0.45), value: progress)
+                    }
+                }
+                .frame(height: 2.5)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.green)
+                    Text(store.t("待审批已全部处理", "All approvals cleared"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    isPulsing
+                        ? Color.accentColor.opacity(0.75)
+                        : (isHighRisk
+                            ? Color.red.opacity(0.55)
+                            : (colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12))),
+                    lineWidth: (isPulsing || isHighRisk) ? 1.4 : 1
+                )
+        )
+        .onValueChange(of: store.pillPulseToken) { _ in
+            withAnimation(.easeOut(duration: 0.16)) {
+                isPulsing = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    isPulsing = false
+                }
+            }
+        }
     }
 }
 
@@ -1610,6 +1857,12 @@ struct SettingsTabView: View {
                         store.t("收到新请求时自动展开", "Auto-open on New Request"),
                         subtitle: store.t("关闭后仅在菜单栏显示待批角标", "When off, only updates the menu bar badge"),
                         isOn: $store.autoShowOnRequest
+                    )
+                    Divider().padding(.leading, 12).opacity(0.45)
+                    toggleRow(
+                        store.t("待批时点击外部折叠为悬浮条", "Collapse to Floating Pill on Pending"),
+                        subtitle: store.t("有待审批项时点窗外折叠为迷你悬浮条，不直接收进菜单栏", "Click outside folds into a slim floating pill while approvals wait"),
+                        isOn: $store.collapseToPillOnPending
                     )
                     Divider().padding(.leading, 12).opacity(0.45)
                     toggleRow(

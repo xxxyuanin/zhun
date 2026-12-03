@@ -190,6 +190,48 @@ struct ApprovalCard: Identifiable {
         return String(session.prefix(8)) + "…" + String(session.suffix(4))
     }
 
+    var compactPreview: String {
+        switch parsed.kind {
+        case .bash:
+            if let cmd = parsed.codeBlock?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
+                let singleLine = cmd
+                    .replacingOccurrences(of: "\r\n", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+                return "$ " + singleLine
+            }
+        case .file:
+            if let path = displayFilePath, !path.isEmpty {
+                return path
+            }
+        case .question:
+            if let q = parsed.questions.first?.question, !q.isEmpty {
+                return q
+            }
+        case .plan:
+            if let plan = parsed.codeBlock?
+                .components(separatedBy: .newlines)
+                .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                return plan.trimmingCharacters(in: .whitespaces)
+            }
+        case .opencode:
+            if let pat = parsed.patterns.first, !pat.isEmpty {
+                return pat
+            }
+        case .web:
+            if let sub = parsed.subtitle, !sub.isEmpty {
+                return sub
+            }
+        case .mcp, .generic:
+            if let field = parsed.fields.first {
+                return "\(field.key): \(field.value)"
+            }
+        }
+        if let sub = parsed.subtitle, !sub.isEmpty {
+            return sub
+        }
+        return directoryName.isEmpty ? tool : directoryName
+    }
+
     func remainingSeconds(at now: Date) -> Int {
         max(0, Int(ceil(expiresAt.timeIntervalSince(now))))
     }
