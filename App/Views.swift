@@ -161,35 +161,9 @@ struct ZhunRootView: View {
                     .padding(.bottom, 10)
 
                 if let update = store.availableUpdate, store.shouldShowUpdateBanner {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.accentColor)
-                        Text(store.t("发现新版本 \(update.tagName)", "Update available: \(update.tagName)"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button(store.t("前往下载", "Download")) {
-                            store.openUpdateDownload()
-                        }
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
-                        Button {
-                            store.dismissUpdateBanner()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help(store.t("暂不提示", "Dismiss"))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
+                    updateBannerView(update)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
                 }
 
                 Divider().opacity(0.45)
@@ -224,6 +198,127 @@ struct ZhunRootView: View {
                     lineWidth: 1
                 )
         )
+    }
+
+    @ViewBuilder
+    private func updateBannerView(_ update: UpdateInfo) -> some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                switch store.updateState {
+                case .idle:
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
+                    Text(store.t("发现新版本 \(update.tagName)", "Update available: \(update.tagName)"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button(store.t("立即更新", "Update Now")) {
+                        store.installAvailableUpdate()
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    Button {
+                        store.dismissUpdateBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("暂不提示", "Dismiss"))
+
+                case .downloading(let progress):
+                    ProgressView()
+                        .controlSize(.mini)
+                    if let progress = progress {
+                        Text(store.t(
+                            "正在下载 \(update.tagName) (\(Int(round(progress * 100)))%)",
+                            "Downloading \(update.tagName) (\(Int(round(progress * 100)))%)"
+                        ))
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .lineLimit(1)
+                    } else {
+                        Text(store.t("正在下载 \(update.tagName)…", "Downloading \(update.tagName)…"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button(store.t("取消", "Cancel")) {
+                        store.cancelUpdate()
+                    }
+                    .font(.system(size: 10.5))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+
+                case .verifying:
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(store.t("正在校验安装包…", "Verifying update…"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+
+                case .installing:
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(store.t("正在安装并重启…", "Installing & restarting…"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+
+                case .failed:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                    Text(store.t("更新失败，可重试或手动下载", "Update failed. Retry or download manually"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button(store.t("重试", "Retry")) {
+                        store.installAvailableUpdate()
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    Button(store.t("手动", "Manual")) {
+                        store.openUpdateDownload()
+                    }
+                    .font(.system(size: 10.5))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    Button {
+                        store.dismissUpdateBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("关闭提示", "Dismiss"))
+                }
+            }
+
+            if case .downloading(let progress) = store.updateState, let progress = progress {
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(Color.accentColor)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            bannerTint.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+    }
+
+    private var bannerTint: Color {
+        if case .failed = store.updateState {
+            return .orange
+        }
+        return Color.accentColor
     }
 
     private var headerBar: some View {
@@ -2061,11 +2156,53 @@ struct SettingsTabView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                     if let update = store.availableUpdate {
-                        Button(store.t("更新 \(update.tagName)", "Update \(update.tagName)")) {
-                            store.openUpdateDownload()
+                        switch store.updateState {
+                        case .downloading(let progress):
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                if let progress = progress {
+                                    Text(store.t("下载 \(Int(round(progress * 100)))%", "\(Int(round(progress * 100)))%"))
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text(store.t("下载中…", "Downloading…"))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        case .verifying:
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                Text(store.t("校验中…", "Verifying…"))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                        case .installing:
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                Text(store.t("重启中…", "Restarting…"))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                        case .failed:
+                            Button(store.t("重试更新", "Retry Update")) {
+                                store.installAvailableUpdate()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                            Button(store.t("手动", "Manual")) {
+                                store.openUpdateDownload()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        case .idle:
+                            Button(store.t("更新 \(update.tagName)", "Update \(update.tagName)")) {
+                                store.installAvailableUpdate()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
                     } else {
                         Button {
                             store.checkForUpdates(manual: true)

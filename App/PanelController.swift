@@ -113,6 +113,16 @@ final class PanelController: NSObject, NSApplicationDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        if let update = store.availableUpdate {
+            let updateTitle = store.isUpdating
+                ? L10n.t("正在更新 \(update.tagName)…", "Updating to \(update.tagName)…")
+                : L10n.t("更新到 \(update.tagName) 并重启", "Update to \(update.tagName) & Restart")
+            let updateItem = NSMenuItem(title: updateTitle, action: #selector(menuInstallUpdate), keyEquivalent: "")
+            updateItem.target = self
+            updateItem.isEnabled = !store.isUpdating
+            menu.addItem(updateItem)
+        }
+
         let demoItem = NSMenuItem(title: L10n.t("发送示例审批", "Send Demo Card"), action: #selector(menuDemo), keyEquivalent: "")
         demoItem.target = self
         menu.addItem(demoItem)
@@ -155,6 +165,14 @@ final class PanelController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuToggle() { togglePanel() }
+    @objc private func menuInstallUpdate() {
+        if panel.isVisible && store.isCompactPill {
+            expandFromPill(switchToQueue: false)
+        } else {
+            showPanel(automatic: false)
+        }
+        store.installAvailableUpdate()
+    }
     @objc private func menuDemo() { store.addDemoCard(.operation) }
     @objc private func menuToggleAutoShow() { store.autoShowOnRequest.toggle() }
     @objc private func menuToggleSound() { store.playSound.toggle() }

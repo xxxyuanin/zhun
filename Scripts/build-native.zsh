@@ -68,6 +68,7 @@ SWIFT_SOURCES=(
     App/main.swift
     App/Localization.swift
     App/Models.swift
+    App/Updater.swift
     App/DeskStore.swift
     App/PanelController.swift
     App/Views.swift

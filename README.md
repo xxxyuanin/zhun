@@ -27,7 +27,7 @@ Instead of hunting across terminal tabs, IDE windows, and desktop apps every tim
   - Event-driven pipe between the native SwiftUI app and local Unix socket daemon—zero idle polling.
   - Live 90-second countdown per card. If Zhun is closed, times out, or you hit **Pass (`⌥↩`)**, control returns cleanly to the agent's native prompt.
 - **Local-First & Private by Design**
-  - Zero telemetry, zero cloud sync, zero disk database. Optional GitHub Releases update check (at most once every 24 hours; toggle off in Settings for 100% air-gapped offline use).
+  - Zero telemetry, zero cloud sync, zero disk database. Optional GitHub Releases update check with one-click in-app download, SHA-256 + signature verification, atomic swap, and auto-restart (at most once every 24 hours; toggle off in Settings for 100% air-gapped offline use).
   - IPC uses a `0700` user-private Unix socket (`~/Library/Application Support/Zhun/zhun.sock`).
   - Approval history lives only in memory and clears on quit.
   - Automatically creates a one-time `.zhun.bak` backup before Zhun ever edits an existing agent config file.

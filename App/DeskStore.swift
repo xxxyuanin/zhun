@@ -31,13 +31,16 @@ final class DeskStore: ObservableObject {
     @Published var isCompactPill: Bool = false
     @Published var pillPulseToken: Int = 0
 
-    // Update checker (GitHub Releases)
+    // Update checker & in-app self-updater (GitHub Releases)
     @Published var availableUpdate: UpdateInfo? = nil
     @Published var isCheckingUpdate: Bool = false
     @Published var dismissedUpdateTag: String? = nil
+    @Published var updateState: UpdateInstallState = .idle
+
+    var isUpdating: Bool { updateState.isActive }
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.3"
     }
 
     // Preferences
@@ -131,6 +134,7 @@ final class DeskStore: ObservableObject {
     private var tickTimer: Timer?
     private var toastWorkItem: DispatchWorkItem?
     private var stopping = false
+    private lazy var updater = AppUpdater(currentVersion: currentVersion)
 
     init() {
         let defaults = UserDefaults.standard
@@ -243,6 +247,9 @@ final class DeskStore: ObservableObject {
     func stop() {
         tickTimer?.invalidate()
         tickTimer = nil
+        if updateState != .installing {
+            updater.cancel()
+        }
         stopService()
     }
 
@@ -779,14 +786,19 @@ final class DeskStore: ObservableObject {
         }
     }
 
-    // MARK: - GitHub Releases Update Checker
+    // MARK: - GitHub Releases Update Checker & In-App Self-Updater
 
     var shouldShowUpdateBanner: Bool {
         guard let update = availableUpdate else { return false }
+        if updateState != .idle { return true }
         return dismissedUpdateTag != update.tagName
     }
 
     func dismissUpdateBanner() {
+        guard !isUpdating else { return }
+        if case .failed = updateState {
+            updateState = .idle
+        }
         dismissedUpdateTag = availableUpdate?.tagName
     }
 
@@ -795,8 +807,39 @@ final class DeskStore: ObservableObject {
         NSWorkspace.shared.open(update.releaseURL)
     }
 
+    func installAvailableUpdate() {
+        guard let update = availableUpdate, !isUpdating else { return }
+        guard update.downloadURL != nil else {
+            openUpdateDownload()
+            return
+        }
+        dismissedUpdateTag = nil
+        updater.startUpdate(
+            update,
+            onStateChange: { [weak self] state in
+                guard let self = self else { return }
+                self.updateState = state
+                if case .failed(let message) = state {
+                    self.showToast(message, kind: .warning)
+                }
+            },
+            onReadyToRelaunch: { [weak self] in
+                guard let self = self else { return }
+                self.stop()
+                NSApp.terminate(nil)
+            }
+        )
+    }
+
+    func cancelUpdate() {
+        guard isUpdating else { return }
+        updater.cancel()
+        updateState = .idle
+        showToast(t("已取消更新", "Update cancelled"), kind: .info)
+    }
+
     func checkForUpdates(manual: Bool) {
-        guard !isCheckingUpdate else { return }
+        guard !isCheckingUpdate, !isUpdating else { return }
         let defaults = UserDefaults.standard
         if !manual {
             guard autoCheckUpdates else { return }
@@ -841,14 +884,20 @@ final class DeskStore: ObservableObject {
                 defaults.set(Date().timeIntervalSince1970, forKey: "zhun.lastUpdateCheck")
                 let cleanVersion = tag.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
                 var zipURL: URL? = nil
+                var sha256URL: URL? = nil
                 if let assets = obj["assets"] as? [[String: Any]] {
                     for asset in assets {
-                        if let name = asset["name"] as? String,
-                           name.hasSuffix(".zip"),
-                           let dl = asset["browser_download_url"] as? String,
-                           let parsed = URL(string: dl) {
+                        guard let name = asset["name"] as? String,
+                              let dl = asset["browser_download_url"] as? String,
+                              let parsed = URL(string: dl) else { continue }
+                        if name == "Zhun-macos-universal.zip" {
                             zipURL = parsed
-                            break
+                        } else if name == "Zhun-macos-universal.zip.sha256" {
+                            sha256URL = parsed
+                        } else if name.hasSuffix(".zip") && zipURL == nil {
+                            zipURL = parsed
+                        } else if name.hasSuffix(".sha256") && sha256URL == nil {
+                            sha256URL = parsed
                         }
                     }
                 }
@@ -858,7 +907,8 @@ final class DeskStore: ObservableObject {
                         version: cleanVersion,
                         tagName: tag,
                         releaseURL: releaseURL,
-                        downloadURL: zipURL
+                        downloadURL: zipURL,
+                        sha256URL: sha256URL
                     )
                     if manual {
                         self.dismissedUpdateTag = nil

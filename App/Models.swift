@@ -972,6 +972,7 @@ struct UpdateInfo: Equatable {
     let tagName: String
     let releaseURL: URL
     let downloadURL: URL?
+    let sha256URL: URL?
 
     static func parseVersion(_ raw: String) -> [Int] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -990,6 +991,23 @@ struct UpdateInfo: Equatable {
             if rv != cv { return rv > cv }
         }
         return false
+    }
+}
+
+enum UpdateInstallState: Equatable {
+    case idle
+    case downloading(progress: Double?)
+    case verifying
+    case installing
+    case failed(String)
+
+    var isActive: Bool {
+        switch self {
+        case .downloading, .verifying, .installing:
+            return true
+        case .idle, .failed:
+            return false
+        }
     }
 }
 
